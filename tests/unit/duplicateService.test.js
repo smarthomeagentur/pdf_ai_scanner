@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeAlphaNum, findDuplicatesForJob } = require("../../src/services/duplicateService");
+const {
+  normalizeAlphaNum,
+  findDuplicatesForJob,
+  getDetailedDuplicatesForJob,
+} = require("../../src/services/duplicateService");
 const { sampleJob1, sampleJobDuplicate } = require("../helpers/mockData");
 
 test("duplicateService - normalizeAlphaNum", async (t) => {
@@ -85,5 +89,47 @@ test("duplicateService - findDuplicatesForJob", async (t) => {
     const duplicates = findDuplicatesForJob(matchingOrigNameJob, allJobs);
     assert.equal(duplicates.length, 1);
     assert.equal(duplicates[0].reason, "Identischer Original-Dateiname");
+  });
+
+  await t.test("ignores hidden/deleted jobs when searching duplicates", () => {
+    const hiddenJob = { ...sampleJob1, isHidden: true };
+    const allJobs = { [hiddenJob.id]: hiddenJob };
+    const duplicates = findDuplicatesForJob(sampleJobDuplicate, allJobs);
+    assert.equal(duplicates.length, 0);
+  });
+});
+
+test("duplicateService - getDetailedDuplicatesForJob", async (t) => {
+  await t.test("does not flag unrelated documents that only share the same date", () => {
+    const sameDateOnly = {
+      id: "job-same-date-only",
+      originalName: "other_vendor_invoice.pdf",
+      result: {
+        invoiceNumber: "INV-999999",
+        invoiceAmmount: 5500,
+        documentDate: sampleJob1.result.documentDate,
+        full: "2026-01-15 -Rechnungen- Other Vendor",
+      },
+    };
+    const res = getDetailedDuplicatesForJob(sampleJob1, [sampleJob1, sameDateOnly]);
+    assert.equal(res.length, 0);
+  });
+
+  await t.test("finds duplicates matched by generated full name or originalName and excludes hidden jobs", () => {
+    const sameNameJob = {
+      id: "job-same-name",
+      originalName: "different_upload.pdf",
+      result: {
+        invoiceNumber: "none",
+        invoiceAmmount: null,
+        documentDate: "unknown",
+        full: sampleJob1.result.full,
+      },
+    };
+    const hiddenDup = { ...sampleJobDuplicate, isHidden: true };
+    const res = getDetailedDuplicatesForJob(sampleJob1, [sampleJob1, sameNameJob, hiddenDup]);
+    assert.equal(res.length, 1);
+    assert.equal(res[0].job.id, "job-same-name");
+    assert.ok(res[0].matchReasons.some((r) => r.includes("Identischer generierter Dateiname")));
   });
 });

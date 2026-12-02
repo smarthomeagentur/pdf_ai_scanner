@@ -578,7 +578,7 @@
       </div>
 
       <!-- Document Preview Modal (Mobile & Desktop) -->
-      <div id="doc-preview-modal" class="modal-overlay" style="display: none; z-index: 2200; background: rgba(0,0,0,0.75); backdrop-filter: blur(5px);">
+      <div id="doc-preview-modal" class="modal-overlay" style="display: none; z-index: 3300; background: rgba(0,0,0,0.75); backdrop-filter: blur(5px);">
         <div class="modal-content" style="max-width: 1100px; width: 96vw; height: 92vh; display: flex; flex-direction: column; padding: 0; border-radius: 16px; overflow: hidden; background: #fff; box-shadow: 0 16px 48px rgba(0,0,0,0.4);">
           <!-- Modal Header -->
           <div class="modal-header d-flex justify-content-between align-items-center p-3 border-bottom bg-light m-0" style="flex-shrink: 0; position: static;">
@@ -1464,8 +1464,12 @@
           </div>
 
           <!-- Bottom Action Bar -->
-          <div class="d-flex justify-content-end align-items-center flex-wrap gap-2 pt-2 border-top">
-            <button id="dup-modal-cancel-btn" type="button" class="btn btn-sm btn-secondary d-flex align-items-center gap-1 px-3" style="border-radius: 8px;">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pt-2 border-top">
+            <button id="dup-modal-dismiss-btn" type="button" class="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1 px-3" style="border-radius: 8px; display: none;">
+              <span class="material-symbols-outlined" style="font-size: 16px;">check_circle</span>
+              <span>Kein Duplikat (beide behalten)</span>
+            </button>
+            <button id="dup-modal-cancel-btn" type="button" class="btn btn-sm btn-secondary d-flex align-items-center gap-1 px-3 ms-auto" style="border-radius: 8px;">
               <span>Schließen</span>
             </button>
           </div>
