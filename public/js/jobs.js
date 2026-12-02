@@ -997,6 +997,294 @@ export function closeDocPreview() {
   currentPdfDoc = null;
 }
 
+let currentDupCompareJobId = null;
+let currentDupCompareData = null;
+let currentDupCompareIndex = 0;
+
+function formatJobMetaValue(val, fallback = "-") {
+  if (val === undefined || val === null || val === "" || val === "none" || val === "unknown") return fallback;
+  return String(val);
+}
+
+function renderDuplicateSyncBadgesHtml(job) {
+  const badges = [];
+  const lexTransfers = job?.lexofficeTransfers || {};
+  const transferredKeys = Object.keys(lexTransfers);
+  if (transferredKeys.length > 0) {
+    const info = lexTransfers[transferredKeys[0]] || {};
+    const provider = info.provider === "buchhaltungsbutler" ? "BuchhaltungsButler" : "Lexoffice";
+    const comp = info.company || transferredKeys[0];
+    badges.push(
+      `<span class="badge bg-success-subtle text-success border border-success-subtle d-inline-flex align-items-center gap-1" style="font-size: 11px;"><span class="material-symbols-outlined" style="font-size: 13px;">check_circle</span> ${escapeHtml(provider)} (${escapeHtml(comp)})</span>`
+    );
+  }
+  if (job?.clickup?.taskId) {
+    badges.push(
+      `<span class="badge bg-primary-subtle text-primary border border-primary-subtle d-inline-flex align-items-center gap-1" style="font-size: 11px;"><span class="material-symbols-outlined" style="font-size: 13px;">task_alt</span> ClickUp</span>`
+    );
+  }
+  if (badges.length === 0) {
+    badges.push(`<span class="badge bg-light text-muted border" style="font-size: 11px;">Noch nicht synchronisiert</span>`);
+  }
+  return badges.join(" ");
+}
+
+function buildDuplicateCompareCardHtml(job, roleLabel, options = {}) {
+  const { compareWith = null, matchReasons = null, isCurrent = false, selectorHtml = "" } = options;
+  const res = job.result || {};
+  const cmpRes = compareWith?.result || {};
+
+  const docTitle = res.full || job.originalName || "Dokument.pdf";
+  const origName = job.originalName || "-";
+  const docDate = formatJobMetaValue(res.documentDate || job.documentDate);
+  const company = formatJobMetaValue(res.company || job.targetCompany);
+  const category = formatJobMetaValue(res.category);
+  const invNum = formatJobMetaValue(res.invoiceNumber || job.invoiceNumber);
+  const amtRaw = res.invoiceAmmount !== undefined ? res.invoiceAmmount : job.invoiceAmmount;
+  const amtStr = amtRaw ? formatCurrency(amtRaw) : "-";
+  const uploadDateStr = job.uploadDate ? formatDateDisplay(job.uploadDate) : "-";
+
+  const cmpInv = formatJobMetaValue(cmpRes.invoiceNumber || compareWith?.invoiceNumber);
+  const cmpAmtRaw = cmpRes.invoiceAmmount !== undefined ? cmpRes.invoiceAmmount : compareWith?.invoiceAmmount;
+  const cmpDate = formatJobMetaValue(cmpRes.documentDate || compareWith?.documentDate);
+  const cmpCompany = formatJobMetaValue(cmpRes.company || compareWith?.targetCompany);
+
+  const highlightRow = (valA, valB) => {
+    if (!compareWith || valA === "-" || valB === "-") return "";
+    return String(valA).toLowerCase() === String(valB).toLowerCase()
+      ? "background: #ecfdf5; color: #065f46; font-weight: 600;"
+      : "background: #fffbeb; color: #92400e;";
+  };
+
+  const thumbUrl = `/api/thumbnail/${job.id}?v=${job.aiPipelineCompletedAt || job.uploadDate || 1}`;
+  const fileUrl = `/api/jobs/${job.id}/file`;
+  const isSynced = Object.keys(job.lexofficeTransfers || {}).length > 0;
+  const headerBg = isCurrent ? "#eff6ff" : "#fff7ed";
+  const headerColor = isCurrent ? "#1d4ed8" : "#c2410c";
+  const headerBorder = isCurrent ? "#bfdbfe" : "#fed7aa";
+
+  const reasonsBanner =
+    Array.isArray(matchReasons) && matchReasons.length > 0
+      ? `
+        <div class="p-2 mb-2 rounded-3 border" style="background: #fffbeb; border-color: #fde68a !important; font-size: 12px;">
+          <div class="fw-semibold text-warning-emphasis mb-1 d-flex align-items-center gap-1">
+            <span class="material-symbols-outlined" style="font-size: 15px;">fact_check</span>
+            <span>Erkannte Übereinstimmungen:</span>
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            ${matchReasons
+              .map(
+                (r) =>
+                  `<span class="badge bg-warning-subtle text-dark border border-warning-subtle" style="font-size: 11px; font-weight: 500;">✓ ${escapeHtml(r)}</span>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+  return `
+    <div class="col-12 col-lg-6 d-flex">
+      <div class="card w-100 shadow-sm border d-flex flex-column" style="border-radius: 12px; overflow: hidden;">
+        <div class="px-3 py-2 d-flex align-items-center justify-content-between gap-2 flex-wrap border-bottom" style="background: ${headerBg}; border-color: ${headerBorder} !important;">
+          <div class="d-flex align-items-center gap-2">
+            <span class="material-symbols-outlined" style="font-size: 18px; color: ${headerColor};">${isCurrent ? "description" : "content_copy"}</span>
+            <strong style="font-size: 13.5px; color: ${headerColor};">${escapeHtml(roleLabel)}</strong>
+          </div>
+          ${selectorHtml}
+        </div>
+
+        <div class="p-3 d-flex flex-column flex-grow-1 gap-2">
+          ${reasonsBanner}
+
+          <!-- Preview Area -->
+          <div class="position-relative border rounded-3 bg-light d-flex align-items-center justify-content-center overflow-hidden" style="height: 290px; cursor: pointer;" title="Klicken für große PDF-Vorschau">
+            <a href="javascript:void(0)" data-job-id="${escapeHtml(job.id)}" class="btn-open-doc-preview w-100 h-100 d-flex align-items-center justify-content-center text-decoration-none">
+              <img src="${thumbUrl}" loading="lazy" alt="Belegvorschau" style="max-width: 100%; max-height: 100%; object-fit: contain;" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=\\'text-muted small d-flex flex-column align-items-center gap-1\\'><span class=\\'material-symbols-outlined\\' style=\\'font-size: 36px;\\'>picture_as_pdf</span><span>Keine Vorschau verfügbar</span></div>';" />
+            </a>
+            <a href="${fileUrl}" target="_blank" class="btn btn-sm btn-light border shadow-sm position-absolute d-inline-flex align-items-center gap-1" style="bottom: 8px; right: 8px; font-size: 11px; border-radius: 8px; padding: 3px 8px;" title="PDF in neuem Tab öffnen">
+              <span class="material-symbols-outlined" style="font-size: 14px;">open_in_new</span>
+              <span>PDF öffnen</span>
+            </a>
+          </div>
+
+          <!-- Title & Sync Status -->
+          <div class="fw-bold text-dark text-break" style="font-size: 13.5px;">${escapeHtml(docTitle)}</div>
+          <div class="d-flex flex-wrap gap-1 align-items-center">${renderDuplicateSyncBadgesHtml(job)}</div>
+
+          <!-- Structured Metadata Comparison -->
+          <div class="table-responsive mt-1">
+            <table class="table table-sm table-bordered mb-0" style="font-size: 12px;">
+              <tbody>
+                <tr>
+                  <th class="bg-light text-muted fw-medium" style="width: 36%;">Rechnungs-Nr.</th>
+                  <td style="${highlightRow(invNum, cmpInv)}">${escapeHtml(invNum)}</td>
+                </tr>
+                <tr>
+                  <th class="bg-light text-muted fw-medium">Betrag</th>
+                  <td class="font-monospace" style="${highlightRow(amtRaw ? String(amtRaw) : "-", cmpAmtRaw ? String(cmpAmtRaw) : "-")}">${escapeHtml(amtStr)}</td>
+                </tr>
+                <tr>
+                  <th class="bg-light text-muted fw-medium">Belegdatum</th>
+                  <td style="${highlightRow(docDate, cmpDate)}">${escapeHtml(docDate)}</td>
+                </tr>
+                <tr>
+                  <th class="bg-light text-muted fw-medium">Firma</th>
+                  <td style="${highlightRow(company, cmpCompany)}">${escapeHtml(company)}</td>
+                </tr>
+                <tr>
+                  <th class="bg-light text-muted fw-medium">Kategorie</th>
+                  <td>${escapeHtml(category)}</td>
+                </tr>
+                <tr>
+                  <th class="bg-light text-muted fw-medium">Originaldatei</th>
+                  <td class="text-break">${escapeHtml(origName)}</td>
+                </tr>
+                <tr>
+                  <th class="bg-light text-muted fw-medium">Hochgeladen</th>
+                  <td>${escapeHtml(uploadDateStr)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Admin Action -->
+          ${
+            state.isAdmin
+              ? `
+            <div class="mt-auto pt-2 border-top d-flex justify-content-between align-items-center gap-2 flex-wrap">
+              <button type="button" class="btn btn-sm btn-outline-primary btn-open-doc-preview d-inline-flex align-items-center gap-1" data-job-id="${escapeHtml(job.id)}" style="border-radius: 8px; font-size: 12px;">
+                <span class="material-symbols-outlined" style="font-size: 15px;">zoom_in</span>
+                <span>Vollbild</span>
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-danger dup-compare-delete-btn d-inline-flex align-items-center gap-1" data-job-id="${escapeHtml(job.id)}" data-is-current="${isCurrent ? "true" : "false"}" data-is-synced="${isSynced ? "true" : "false"}" style="border-radius: 8px; font-size: 12px;">
+                <span class="material-symbols-outlined" style="font-size: 15px;">delete</span>
+                <span>${isCurrent ? "Aktuellen Beleg löschen" : "Dieses Duplikat löschen"}</span>
+              </button>
+            </div>`
+              : ""
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDuplicateCompareContent() {
+  const container = document.getElementById("dup-compare-container");
+  const dismissBtn = document.getElementById("dup-modal-dismiss-btn");
+  if (!container || !currentDupCompareData) return;
+
+  const currentJob = currentDupCompareData.currentJob;
+  const duplicates = currentDupCompareData.duplicates || [];
+
+  if (dismissBtn) {
+    dismissBtn.style.display = state.isAdmin ? "inline-flex" : "none";
+  }
+
+  if (duplicates.length === 0) {
+    container.innerHTML = `
+      ${buildDuplicateCompareCardHtml(currentJob, "Aktueller Beleg", { isCurrent: true })}
+      <div class="col-12 col-lg-6 d-flex">
+        <div class="card w-100 border bg-light d-flex flex-column align-items-center justify-content-center text-center p-4" style="border-radius: 12px;">
+          <span class="material-symbols-outlined text-success mb-2" style="font-size: 44px;">verified</span>
+          <h6 class="fw-bold text-dark mb-1">Kein aktives Duplikat mehr vorhanden</h6>
+          <p class="text-muted small mb-3" style="max-width: 360px;">
+            Das ursprünglich erkannte Duplikat wurde bereits ausgeblendet oder existiert nicht mehr. Du kannst die Duplikat-Warnung jetzt einfach aufheben.
+          </p>
+          ${
+            state.isAdmin
+              ? `<button type="button" class="btn btn-sm btn-success d-inline-flex align-items-center gap-1 px-3" id="dup-empty-dismiss-btn" style="border-radius: 8px;">
+                  <span class="material-symbols-outlined" style="font-size: 16px;">check_circle</span>
+                  <span>Duplikat-Warnung aufheben</span>
+                </button>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (currentDupCompareIndex >= duplicates.length) currentDupCompareIndex = 0;
+  const activeDup = duplicates[currentDupCompareIndex];
+
+  const selectorHtml =
+    duplicates.length > 1
+      ? `<div class="d-flex align-items-center gap-1 flex-wrap">
+          ${duplicates
+            .map(
+              (_, i) =>
+                `<button type="button" class="btn btn-sm py-0 px-2 dup-compare-select-tab ${i === currentDupCompareIndex ? "btn-warning text-dark fw-semibold" : "btn-outline-secondary bg-white"}" data-dup-index="${i}" style="font-size: 11px; border-radius: 6px;">Duplikat ${i + 1}</button>`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+  const leftHtml = buildDuplicateCompareCardHtml(currentJob, "Aktueller Beleg", {
+    compareWith: activeDup.job,
+    isCurrent: true,
+  });
+  const rightHtml = buildDuplicateCompareCardHtml(
+    activeDup.job,
+    duplicates.length > 1 ? `Gefundenes Duplikat (${currentDupCompareIndex + 1}/${duplicates.length})` : "Gefundenes Duplikat",
+    {
+      compareWith: currentJob,
+      matchReasons: activeDup.matchReasons,
+      isCurrent: false,
+      selectorHtml,
+    }
+  );
+
+  container.innerHTML = leftHtml + rightHtml;
+}
+
+export async function openDuplicateCompareModal(jobId) {
+  const modal = document.getElementById("duplicate-compare-modal");
+  const loading = document.getElementById("dup-compare-loading");
+  const container = document.getElementById("dup-compare-container");
+  const dismissBtn = document.getElementById("dup-modal-dismiss-btn");
+  if (!modal || !container) return;
+
+  currentDupCompareJobId = jobId;
+  currentDupCompareData = null;
+  currentDupCompareIndex = 0;
+
+  modal.style.setProperty("display", "flex", "important");
+  if (loading) loading.style.setProperty("display", "block", "important");
+  container.style.display = "none";
+  container.innerHTML = "";
+  if (dismissBtn) dismissBtn.style.display = "none";
+
+  try {
+    const data = await apiRequest(`/api/jobs/${encodeURIComponent(jobId)}/duplicates`);
+    if (currentDupCompareJobId !== jobId) return; // Modal was closed or switched
+
+    if (loading) loading.style.setProperty("display", "none", "important");
+    container.style.display = "flex";
+
+    if (!data || !data.success || !data.currentJob) {
+      container.innerHTML = `<div class="col-12"><div class="alert alert-danger mb-0">Duplikate konnten nicht geladen werden: ${escapeHtml(data?.error || "Unbekannter Fehler")}</div></div>`;
+      return;
+    }
+
+    currentDupCompareData = data;
+    renderDuplicateCompareContent();
+  } catch (err) {
+    if (currentDupCompareJobId !== jobId) return;
+    if (loading) loading.style.setProperty("display", "none", "important");
+    container.style.display = "flex";
+    container.innerHTML = `<div class="col-12"><div class="alert alert-danger mb-0">Fehler beim Laden der Duplikate: ${escapeHtml(err.message)}</div></div>`;
+  }
+}
+
+export function closeDuplicateCompareModal() {
+  const modal = document.getElementById("duplicate-compare-modal");
+  if (modal) modal.style.setProperty("display", "none", "important");
+  currentDupCompareJobId = null;
+  currentDupCompareData = null;
+  currentDupCompareIndex = 0;
+}
+
 export async function ensureAdminAuth(actionCallback) {
   if (state.isAdmin) {
     if (typeof actionCallback === "function") actionCallback();
@@ -1023,8 +1311,96 @@ export async function ensureAdminAuth(actionCallback) {
 }
 
 export function initJobEventDelegation() {
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const docModal = document.getElementById("doc-preview-modal");
+    if (docModal && docModal.style.display !== "none") {
+      closeDocPreview();
+      return;
+    }
+    const dupModal = document.getElementById("duplicate-compare-modal");
+    if (dupModal && dupModal.style.display !== "none") {
+      closeDuplicateCompareModal();
+    }
+  });
+
   document.addEventListener("click", async (e) => {
-    // 0. Thumbnail Preview Click (Mobile & Desktop)
+    // 0. Duplicate Compare Badge & Modal Controls
+    const dupBadge = e.target.closest(".badge-open-duplicate-compare");
+    if (dupBadge) {
+      e.preventDefault();
+      e.stopPropagation();
+      const jobId = dupBadge.getAttribute("data-job-id");
+      if (jobId) {
+        openDuplicateCompareModal(jobId);
+      }
+      return;
+    }
+
+    const dupModal = document.getElementById("duplicate-compare-modal");
+    if (e.target.closest("#dup-modal-close-btn") || e.target.closest("#dup-modal-cancel-btn") || e.target === dupModal) {
+      closeDuplicateCompareModal();
+      return;
+    }
+
+    const dupTabBtn = e.target.closest(".dup-compare-select-tab");
+    if (dupTabBtn) {
+      const idx = parseInt(dupTabBtn.getAttribute("data-dup-index") || "0", 10);
+      if (!isNaN(idx)) {
+        currentDupCompareIndex = idx;
+        renderDuplicateCompareContent();
+      }
+      return;
+    }
+
+    if (e.target.closest("#dup-modal-dismiss-btn") || e.target.closest("#dup-empty-dismiss-btn")) {
+      if (!currentDupCompareJobId) return;
+      const targetId = currentDupCompareJobId;
+      try {
+        await apiRequest(`/api/jobs/${encodeURIComponent(targetId)}/dismiss-duplicate`, { method: "POST" });
+        showToast("Duplikat-Warnung aufgehoben.", "success");
+        closeDuplicateCompareModal();
+        if (window.refreshStatus) window.refreshStatus();
+      } catch (err) {
+        showToast("Fehler: " + err.message, "error");
+      }
+      return;
+    }
+
+    const dupDeleteBtn = e.target.closest(".dup-compare-delete-btn");
+    if (dupDeleteBtn) {
+      const targetJobId = dupDeleteBtn.getAttribute("data-job-id");
+      const isCurrent = dupDeleteBtn.getAttribute("data-is-current") === "true";
+      const isSynced = dupDeleteBtn.getAttribute("data-is-synced") === "true";
+      if (!targetJobId) return;
+
+      const confirmMsg = isSynced
+        ? "Achtung: Dieser Beleg wurde bereits an die Buchhaltung übertragen! Trotzdem ausblenden/löschen?"
+        : "Möchtest du diesen Beleg wirklich ausblenden/löschen?";
+      if (!confirm(confirmMsg)) return;
+
+      dupDeleteBtn.disabled = true;
+      try {
+        await apiRequest(`/api/jobs/${encodeURIComponent(targetJobId)}/hide`, {
+          method: "POST",
+          body: JSON.stringify({ isHidden: true }),
+        });
+        showToast("Beleg ausgeblendet.", "success");
+        if (window.refreshStatus) window.refreshStatus();
+
+        if (isCurrent) {
+          closeDuplicateCompareModal();
+        } else if (currentDupCompareJobId) {
+          await openDuplicateCompareModal(currentDupCompareJobId);
+        }
+      } catch (err) {
+        showToast("Fehler beim Ausblenden: " + err.message, "error");
+        dupDeleteBtn.disabled = false;
+      }
+      return;
+    }
+
+    // 0a. Thumbnail Preview Click (Mobile & Desktop)
     const previewContainer = e.target.closest(".pdf-preview-container, .pdf-preview-img, .btn-open-doc-preview");
     if (previewContainer) {
       e.preventDefault();

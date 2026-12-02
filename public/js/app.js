@@ -11,7 +11,7 @@ import { openSettingsModal, openAdminLoginModal, saveAllSettings, initSettingsEv
 import { openAccountingModal, loadRechnungenView, initRechnungenEvents, initAccountingEvents } from "./accounting.js";
 import { transferJobToClickUp, initClickUpEvents, openClickUpSyncModal } from "./clickup.js";
 import { openDriveSyncModal, initDriveSyncEvents } from "./driveSync.js";
-import { renderJobsList, initJobEventDelegation, openDocPreview, closeDocPreview, ensureAdminAuth } from "./jobs.js";
+import { renderJobsList, initJobEventDelegation, openDocPreview, closeDocPreview, openDuplicateCompareModal, closeDuplicateCompareModal, ensureAdminAuth } from "./jobs.js";
 import { saveImportFiles, isImageFile } from "./scanImportStore.js";
 
 // Expose globals for HTML event handlers
@@ -29,6 +29,8 @@ window.loadInboxData = loadInboxData;
 window.loadRechnungenView = loadRechnungenView;
 window.openDocPreview = openDocPreview;
 window.closeDocPreview = closeDocPreview;
+window.openDuplicateCompareModal = openDuplicateCompareModal;
+window.closeDuplicateCompareModal = closeDuplicateCompareModal;
 window.renderJobsList = renderJobsList;
 window.ensureAdminAuth = ensureAdminAuth;
 

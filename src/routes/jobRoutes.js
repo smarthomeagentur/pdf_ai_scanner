@@ -21,7 +21,7 @@ const {
 const { extractAutoTransferCredentials } = require("../services/clickupCredentialStore");
 const { extractAccountingAutoSync } = require("../services/accountingCredentialStore");
 const { getOrGenerateThumbnailPath, renderPdfToJpeg } = require("../services/fileRenderService");
-const { normalizeAlphaNum } = require("../services/duplicateService");
+const { getDetailedDuplicatesForJob } = require("../services/duplicateService");
 const { fixUmlauts, generateJobId } = require("../utils/textUtils");
 
 const router = express.Router();
@@ -200,6 +200,26 @@ router.post("/api/jobs/:id/hide", requireAdmin, (req, res) => {
   const isHidden = req.body.isHidden === true || req.body.isHidden === "true";
   const job = isHidden ? hideJob(req.params.id) : unhideJob(req.params.id);
   if (!job) return res.status(404).json({ success: false, error: "Dokument nicht gefunden." });
+  // If a duplicate was hidden, clear stale duplicate flags on linked jobs that have no other duplicates left
+  if (isHidden) {
+    const allVisible = getJobs("all", true).filter((j) => !j.isHidden);
+    for (const other of allVisible) {
+      if (other.suspectedDuplicate && other.duplicateOf === job.id) {
+        const remaining = getDetailedDuplicatesForJob(other, allVisible);
+        if (remaining.length === 0) {
+          other.suspectedDuplicate = false;
+          delete other.duplicateOf;
+          delete other.duplicateReason;
+          delete other.duplicateDocName;
+        } else {
+          other.duplicateOf = remaining[0].job.id;
+          other.duplicateReason = remaining[0].matchReasons.join(" & ");
+          other.duplicateDocName = remaining[0].job.result?.full || remaining[0].job.originalName;
+        }
+      }
+    }
+    saveJobs();
+  }
   res.json({ success: true, isHidden });
 });
 
@@ -308,46 +328,23 @@ router.post("/api/jobs/:id/dismiss-duplicate", requireAdmin, (req, res) => {
   if (!job) return res.status(404).json({ success: false, error: "Dokument nicht gefunden." });
   job.suspectedDuplicate = false;
   job.duplicateDismissed = true;
+  delete job.duplicateOf;
+  delete job.duplicateReason;
+  delete job.duplicateDocName;
   saveJobs();
   res.json({ success: true });
 });
 
 router.get("/api/jobs/:id/duplicates", (req, res) => {
+  const isAdmin = checkIsAdmin(req);
   const job = getJob(req.params.id);
   if (!job) return res.status(404).json({ success: false, error: "Dokument nicht gefunden." });
-
-  const duplicates = [];
-  const curInv = job.result?.invoiceNumber && job.result?.invoiceNumber !== "none" ? normalizeAlphaNum(job.result.invoiceNumber) : null;
-  const curAmount = job.result?.invoiceAmmount || null;
-  const curDate = job.result?.documentDate || null;
-
-  const all = getJobs("all", checkIsAdmin(req));
-  for (const j of all) {
-    if (j.id === job.id) continue;
-    const jInv = j.result?.invoiceNumber && j.result?.invoiceNumber !== "none" ? normalizeAlphaNum(j.result.invoiceNumber) : null;
-    const jAmount = j.result?.invoiceAmmount || null;
-    const jDate = j.result?.documentDate || null;
-
-    const reasons = [];
-    let score = 0;
-    if (curInv && jInv && curInv === jInv) {
-      reasons.push(`Gleiche Rechnungsnummer (${j.result.invoiceNumber})`);
-      score += 10;
-    }
-    if (curAmount && jAmount && curAmount === jAmount) {
-      reasons.push(`Gleicher Betrag`);
-      score += 5;
-    }
-    if (curDate && jDate && curDate === jDate) {
-      reasons.push(`Gleiches Datum`);
-      score += 3;
-    }
-    if (reasons.length > 0) {
-      duplicates.push({ job: j, matchReasons: reasons, score });
-    }
+  if (job.isPrivate && !isAdmin) {
+    return res.status(403).json({ success: false, error: "Zugriff verweigert." });
   }
 
-  duplicates.sort((a, b) => b.score - a.score);
+  const all = getJobs("all", isAdmin);
+  const duplicates = getDetailedDuplicatesForJob(job, all);
   res.json({ success: true, currentJob: job, duplicates });
 });
 
